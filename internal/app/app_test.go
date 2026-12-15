@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/audryus/lazyver/internal/skill"
 	"github.com/audryus/lazyver/internal/statefile"
 )
 
@@ -62,6 +63,15 @@ func commit(t *testing.T, dir, message string) {
 	}
 	run(t, dir, "add", "file.txt")
 	run(t, dir, "commit", "-m", message)
+}
+
+// addSkill stages the agent skill written by the first Run, like a user would,
+// so it joins the next commit.
+func addSkill(t *testing.T, dir string) {
+	t.Helper()
+	for _, path := range skill.Paths {
+		run(t, dir, "add", path)
+	}
 }
 
 // loadState is a test helper that must succeed.
@@ -156,6 +166,8 @@ func TestHookBumpThenRunNoDoubleCount(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	addSkill(t, repo)
+
 	// Simulate the commit-msg hook: message file written by git.
 	msgFile := filepath.Join(t.TempDir(), "COMMIT_EDITMSG")
 	if err := os.WriteFile(msgFile, []byte("feat: hook driven change\n"), 0o644); err != nil {
@@ -211,6 +223,8 @@ func TestManualRunKeepsTreeClean(t *testing.T) {
 	if _, err := Run(statefile.KindSemver, repo); err != nil {
 		t.Fatal(err)
 	}
+
+	addSkill(t, repo)
 
 	// Simulate a hook-bumped commit cycle.
 	msgFile := filepath.Join(t.TempDir(), "COMMIT_EDITMSG")
@@ -498,5 +512,84 @@ func TestHookInitializesOnFirstCommit(t *testing.T) {
 	}
 	if version != "v0.1.0" {
 		t.Errorf("version after reconcile = %q, want v0.1.0", version)
+	}
+}
+
+// TestHandlePostCommitNeverAmendsPublished ensures a pushed commit is never
+// rewritten, even when the version file is missing from it.
+func TestHandlePostCommitNeverAmendsPublished(t *testing.T) {
+	gitAvailable(t)
+	repo := newRepo(t)
+	commit(t, repo, "feat: base")
+	if _, err := Run(statefile.KindSemver, repo); err != nil {
+		t.Fatal(err)
+	}
+	bumpCycle(t, repo, "fix: pushed", true)
+	run(t, repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+
+	before := headHash(t, repo)
+	if err := HandlePostCommit(repo); err != nil {
+		t.Fatal(err)
+	}
+	if headHash(t, repo) != before {
+		t.Error("a published commit was amended")
+	}
+}
+
+// TestRunRefusesForeignHook ensures a failed install leaves no version file.
+func TestRunRefusesForeignHook(t *testing.T) {
+	gitAvailable(t)
+	repo := newRepo(t)
+	commit(t, repo, "feat: base")
+	hook := filepath.Join(repo, ".git", "hooks", "commit-msg")
+	if err := os.MkdirAll(filepath.Dir(hook), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(hook, []byte("#!/bin/sh\necho mine\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Run(statefile.KindSemver, repo); err == nil || !strings.Contains(err.Error(), "refusing to overwrite") {
+		t.Errorf("Run() error = %v, want a refusal", err)
+	}
+	if state, err := statefile.Load(repo); state != nil || err != nil {
+		t.Errorf("state = %+v, err = %v, want none", state, err)
+	}
+}
+
+// TestInvalidInput ensures bad input is reported by every entry point, so the
+// hooks stop the commit instead of writing a wrong version.
+func TestInvalidInput(t *testing.T) {
+	gitAvailable(t)
+	if _, err := Run("calver", newRepo(t)); err == nil {
+		t.Error("Run() with an unknown kind = nil error")
+	}
+	if err := HandleHookMessage(newRepo(t), filepath.Join(t.TempDir(), "missing")); err == nil {
+		t.Error("HandleHookMessage() without a message file = nil error")
+	}
+
+	message := filepath.Join(t.TempDir(), "COMMIT_EDITMSG")
+	if err := os.WriteFile(message, []byte("fix: x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	corrupt := newRepo(t)
+	if err := os.WriteFile(filepath.Join(corrupt, statefile.FileName), []byte("major: [oops"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Run(statefile.KindSemver, corrupt); err == nil {
+		t.Error("Run() with a corrupt version file = nil error")
+	}
+	if err := HandleHookMessage(corrupt, message); err == nil {
+		t.Error("HandleHookMessage() with a corrupt version file = nil error")
+	}
+	if err := HandlePostCommit(corrupt); err == nil {
+		t.Error("HandlePostCommit() with a corrupt version file = nil error")
+	}
+
+	outside := t.TempDir()
+	if err := statefile.Save(outside, &statefile.State{Kind: statefile.KindSemver}); err != nil {
+		t.Fatal(err)
+	}
+	if err := HandleHookMessage(outside, message); err == nil {
+		t.Error("HandleHookMessage() outside a repository = nil error")
 	}
 }

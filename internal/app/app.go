@@ -7,7 +7,8 @@
 //   - Run: invoked by the CLI commands "lazyver semver" and "lazyver lazy".
 //     It initializes the control file when missing (reading the full commit
 //     history once) and afterwards only inspects commits newer than the
-//     stored hash. It also (re)installs the commit-msg hook on every run.
+//     stored hash. It also (re)installs the git hooks and the agent skill on
+//     every run.
 //
 //   - HandleHookMessage: invoked by the commit-msg hook itself. It applies a
 //     single bump based on the message being committed, marks the state as
@@ -21,12 +22,13 @@ import (
 	"github.com/audryus/lazyver/internal/calculator"
 	"github.com/audryus/lazyver/internal/gitrepo"
 	"github.com/audryus/lazyver/internal/hookmgr"
+	"github.com/audryus/lazyver/internal/skill"
 	"github.com/audryus/lazyver/internal/statefile"
 )
 
 // Run synchronizes the version file in dir using the given versioning kind,
-// installs the commit-msg hook and returns the current version string
-// (e.g. "v1.2.3").
+// installs the git hooks and the agent skill, and returns the current version
+// string (e.g. "v1.2.3").
 //
 // Behaviour:
 //
@@ -37,6 +39,8 @@ import (
 //     very first of those commits is skipped because it was already counted.
 //   - The hook is installed/refreshed unconditionally so the binary path is
 //     always up to date.
+//   - The skill teaching AI agents the commit format is written to the
+//     working tree but not staged: committing it is up to the user.
 func Run(kind, dir string) (string, error) {
 	kind, err := calculator.NormalizeKind(kind)
 	if err != nil {
@@ -82,6 +86,9 @@ func Run(kind, dir string) (string, error) {
 		if err := statefile.Save(dir, state); err != nil {
 			return "", err
 		}
+	}
+	if err := skill.Install(dir, state.Kind); err != nil {
+		return "", err
 	}
 	return state.Version, nil
 }

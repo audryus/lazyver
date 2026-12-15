@@ -185,3 +185,96 @@ func TestStageFile(t *testing.T) {
 		t.Errorf("ignored file not staged: status = %q", out)
 	}
 }
+
+// TestErrorsIncludeGitMessage ensures git failures are not swallowed.
+func TestErrorsIncludeGitMessage(t *testing.T) {
+	if !gitAvailable() {
+		t.Skip("git binary not available")
+	}
+	if _, err := HeadHash(newRepo(t)); err == nil {
+		t.Error("HeadHash() on an unborn branch = nil error")
+	}
+	if _, err := CommitsBetween(t.TempDir(), ""); err == nil || !contains(err.Error(), "not a git repository") {
+		t.Errorf("CommitsBetween() outside a repository: error = %v", err)
+	}
+	if _, err := Run(filepath.Join(t.TempDir(), "missing"), "status"); err == nil {
+		t.Error("Run() in a missing directory = nil error")
+	}
+}
+
+// TestHeadContainsFileAndAmend follows a file from missing, to folded into
+// HEAD by AmendHead, to changed again afterwards.
+func TestHeadContainsFileAndAmend(t *testing.T) {
+	if !gitAvailable() {
+		t.Skip("git binary not available")
+	}
+	repo := newRepo(t)
+	commitFile(t, repo, "a.txt", "feat: first")
+	const file = "version.txt"
+	write := func(content string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(repo, file), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if HeadContainsFile(repo, file) {
+		t.Error("true for a file that does not exist")
+	}
+	write("v1")
+	if HeadContainsFile(repo, file) {
+		t.Error("true for an uncommitted file")
+	}
+	if err := StageFile(repo, file); err != nil {
+		t.Fatal(err)
+	}
+	if err := AmendHead(repo); err != nil {
+		t.Fatalf("AmendHead() error = %v", err)
+	}
+	if !HeadContainsFile(repo, file) {
+		t.Error("false after the amend")
+	}
+	if got := gitOutput(t, repo, "log", "--format=%s"); got != "feat: first" {
+		t.Errorf("amend must keep one commit and its message, got %q", got)
+	}
+	write("v2")
+	if HeadContainsFile(repo, file) {
+		t.Error("true although the working copy changed")
+	}
+}
+
+// TestHeadContainsFileRelativeDir covers `hook-post --path <relative dir>`: a
+// wrong "false" here would make post-commit amend forever.
+func TestHeadContainsFileRelativeDir(t *testing.T) {
+	if !gitAvailable() {
+		t.Skip("git binary not available")
+	}
+	repo := newRepo(t)
+	commitFile(t, repo, "a.txt", "feat: first")
+	t.Chdir(filepath.Dir(repo))
+	if !HeadContainsFile(filepath.Base(repo), "a.txt") {
+		t.Error("false for a committed file when dir is relative")
+	}
+}
+
+// TestIsPublished tells local commits from pushed ones.
+func TestIsPublished(t *testing.T) {
+	if !gitAvailable() {
+		t.Skip("git binary not available")
+	}
+	repo, remote := newRepo(t), t.TempDir()
+	commitFile(t, repo, "a.txt", "feat: first")
+	if IsPublished(repo) {
+		t.Error("true without a remote")
+	}
+	gitOutput(t, remote, "init", "--bare")
+	gitOutput(t, repo, "remote", "add", "origin", remote)
+	gitOutput(t, repo, "push", "origin", "main")
+	if !IsPublished(repo) {
+		t.Error("false after a push")
+	}
+	commitFile(t, repo, "b.txt", "fix: second")
+	if IsPublished(repo) {
+		t.Error("true for a new commit that was not pushed")
+	}
+}

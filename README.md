@@ -43,7 +43,8 @@ That's it. The binary `lazyver` will be available in your `$GOPATH/bin` (make su
    ```
 
 3. It also installs two **git hooks** — `commit-msg` (classifies the message and bumps the version) and `post-commit` (folds the updated `.lazyver.yaml` into the same commit via an amend).
-4. From then on, each commit:
+4. It adds a **`lazyver` skill for AI agents**, so they know your commit format and hooks (see [AI agents](#ai-agents)).
+5. From then on, each commit:
    - is classified by its message,
    - bumps the version,
    - and `.lazyver.yaml` is **staged automatically so it travels inside the same commit**.
@@ -104,9 +105,23 @@ Both commands:
 
 - initialize the repository if `.lazyver.yaml` does not exist yet,
 - otherwise update it incrementally from the stored hash,
-- and (re)install the managed git hooks (never touching foreign ones).
+- and (re)install the managed git hooks and the AI agent skill (never touching foreign ones).
 
 There is also a hidden `lazyver hook <message-file>` subcommand — you should never call it yourself; the git hook does.
+
+## AI agents
+
+AI coding agents don't know lazyver, so `lazyver semver` and `lazyver lazy`
+also write a skill that explains the commit message format (including the blank
+line after the title), how your mode bumps the version and what the hooks do:
+
+- `.claude/skills/lazyver/SKILL.md` for Claude Code
+- `.agents/skills/lazyver/SKILL.md` for other agents that read this shared folder
+
+Commit both files so everyone's agents get them; lazyver does not stage them.
+They are refreshed on every run. To write your own version, remove the
+`<!-- installed by lazyver ... -->` line and lazyver will leave the file alone.
+A deleted file is created again on the next run.
 
 ## CLI reference
 

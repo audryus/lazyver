@@ -41,11 +41,11 @@ var breakingChangeFooter = regexp.MustCompile(`(?mi)^BREAKING CHANGES?:`)
 // type/scope, which avoids false positives from exclamation marks elsewhere.
 var bangType = regexp.MustCompile(`^[a-zA-Z]+(\([^)]*\))?!:`)
 
-// minorTypes are the commit types that produce a minor version bump.
-var minorTypes = []string{"feat", "chore", "build", "docs", "ci", "test", "style"}
+// MinorTypes are the commit types that produce a minor version bump.
+var MinorTypes = []string{"feat", "chore", "build", "docs", "ci", "test", "style"}
 
-// patchTypes are the commit types that produce a patch version bump.
-var patchTypes = []string{"fix", "perf", "revert", "refactor"}
+// PatchTypes are the commit types that produce a patch version bump.
+var PatchTypes = []string{"fix", "perf", "revert", "refactor"}
 
 // Classify inspects a raw commit message and returns the highest version
 // level it describes. Evaluation order matters: major indicators (bang after
@@ -69,10 +69,10 @@ func Classify(message string) Level {
 	}
 
 	lower := strings.ToLower(trimmed)
-	if hasAnyPrefix(lower, minorTypes) {
+	if hasAnyPrefix(lower, MinorTypes) {
 		return LevelMinor
 	}
-	if hasAnyPrefix(lower, patchTypes) {
+	if hasAnyPrefix(lower, PatchTypes) {
 		return LevelPatch
 	}
 	return LevelNone
