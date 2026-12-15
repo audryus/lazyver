@@ -1,3 +1,6 @@
+# Pull request: tests and "version is new", then OpenCodeReview.
+# Push to trunk (a merged PR): tests, then tag the version in .lazyver.yaml
+# and start the Release workflow on that tag.
 name: CI
 
 on:
@@ -41,9 +44,105 @@ jobs:
         run: |
           go tool cover -func=coverage.out | tail -n 1
 
-      - name: Coverage threshold (60%)
+      - name: Coverage threshold (80%)
         if: always()
         run: |
           total=$(go tool cover -func=coverage.out | tail -n 1 | grep -oE '[0-9]+\.[0-9]+%' | tr -d '%')
           echo "Total coverage: ${total}%"
-          awk -v cov="$total" 'BEGIN { if (cov + 0 < 60) { print "Coverage below 60% threshold"; exit 1 } }'
+          awk -v cov="$total" 'BEGIN { if (cov + 0 < 80) { print "Coverage below 80% threshold"; exit 1 } }'
+
+  version:
+    name: Version is new
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: sh .github/scripts/check-version.sh
+        env:
+          BASE_REF: ${{ github.base_ref }}
+
+  # Runs only after the checks pass, so no LLM quota is spent on a broken PR.
+  # PRs from forks get no secrets, so they are skipped instead of failing.
+  #
+  # Repository settings (Secrets and variables -> Actions):
+  #   secrets:   OCR_LLM_URL, OCR_LLM_AUTH_TOKEN
+  #   variables: OCR_LLM_MODEL, OCR_LLM_USE_ANTHROPIC
+  review:
+    name: OpenCodeReview
+    needs: [test, version]
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    # Hard stop for the whole review; the action's own timeouts are per file.
+    timeout-minutes: 15
+    # A new push to the PR cancels the review of the previous one.
+    concurrency:
+      group: review-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      # Pinned to the v1.14.7 commit: this action receives the LLM token and
+      # can write to the PR.
+      - uses: alibaba/open-code-review@c445fb4e377d7ece749468c0c80870deb60fe473 # v1.14.7
+        with:
+          llm_url: ${{ secrets.OCR_LLM_URL }}
+          llm_auth_token: ${{ secrets.OCR_LLM_AUTH_TOKEN }}
+          llm_model: ${{ vars.OCR_LLM_MODEL }}
+          llm_use_anthropic: ${{ vars.OCR_LLM_USE_ANTHROPIC }}
+          ocr_version: 1.14.7
+          # Minutes per file/task (default 15), so a large PR can't run for hours.
+          review_task_timeout: '4'
+          llm_timeout: '120'
+          effort: low
+          max_tokens_budget: '400000'
+          # Show progress in the log instead of silence until the end.
+          stream_progress: 'true'
+
+  tag:
+    name: Tag release
+    needs: test
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write # push the tag
+      actions: write # start the Release workflow on it
+    steps:
+      - uses: actions/checkout@v4
+
+      - id: tag
+        name: Create tag from .lazyver.yaml
+        run: |
+          version=$(sed -n 's/^version: *//p' .lazyver.yaml | tr -d "\"' ")
+
+          # The tag already on this commit means this is a re-run.
+          tagged=$(git ls-remote origin "refs/tags/$version^{}" | cut -f1)
+          if [ "$tagged" = "$GITHUB_SHA" ]; then
+            echo "Tag $version is already on this commit."
+          else
+            # Valid, not tagged yet and higher than the latest tag.
+            sh .github/scripts/check-version.sh
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git tag -a "$version" -m "Release $version"
+            git push origin "refs/tags/$version"
+          fi
+          echo "tag=$version" >> "$GITHUB_OUTPUT"
+
+      # A tag pushed with GITHUB_TOKEN does not trigger `on: push: tags`, but
+      # GITHUB_TOKEN may start a workflow by hand, so start Release on the tag.
+      - name: Start Release on the tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release $TAG already exists, nothing to do."
+            exit 0
+          fi
+          gh workflow run release.yml --repo "$GITHUB_REPOSITORY" --ref "$TAG"
+          echo "Release started on **$TAG**" >> "$GITHUB_STEP_SUMMARY"
