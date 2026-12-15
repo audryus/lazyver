@@ -82,13 +82,14 @@ func Run(kind, dir string) (string, error) {
 	if err := installHook(dir); err != nil {
 		return "", err
 	}
+	// Before saving, so a failure here leaves the version unchanged on disk.
+	if err := skill.Install(dir, state.Kind); err != nil {
+		return "", err
+	}
 	if dirty {
 		if err := statefile.Save(dir, state); err != nil {
 			return "", err
 		}
-	}
-	if err := skill.Install(dir, state.Kind); err != nil {
-		return "", err
 	}
 	return state.Version, nil
 }

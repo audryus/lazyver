@@ -20,8 +20,8 @@ import (
 // it belongs to the user and is never replaced.
 const Marker = "<!-- installed by lazyver: remove this line to keep your own edits -->"
 
-// Paths lists where the skill is written, relative to the repository root.
-var Paths = []string{
+// paths lists where the skill is written, relative to the repository root.
+var paths = []string{
 	filepath.Join(".claude", "skills", "lazyver", "SKILL.md"), // Claude Code
 	filepath.Join(".agents", "skills", "lazyver", "SKILL.md"), // shared location read by other agents
 }
@@ -40,8 +40,8 @@ func Render(kind string) ([]byte, error) {
 		Lazy                 bool
 	}{
 		Marker: Marker,
-		Minor:  codeList(commitmsg.MinorTypes),
-		Patch:  codeList(commitmsg.PatchTypes),
+		Minor:  codeList(commitmsg.MinorTypes()),
+		Patch:  codeList(commitmsg.PatchTypes()),
 		Lazy:   kind == statefile.KindLazy,
 	})
 	if err != nil {
@@ -50,7 +50,7 @@ func Render(kind string) ([]byte, error) {
 	return out.Bytes(), nil
 }
 
-// Install writes the skill to every location in Paths under repoPath. Files
+// Install writes the skill to every location in paths under repoPath. Files
 // carrying Marker are refreshed; files without it are left untouched. Unlike
 // a foreign git hook, a foreign skill is not an error: versioning works
 // without it.
@@ -59,7 +59,7 @@ func Install(repoPath, kind string) error {
 	if err != nil {
 		return err
 	}
-	for _, rel := range Paths {
+	for _, rel := range paths {
 		path := filepath.Join(repoPath, rel)
 		current, err := os.ReadFile(path)
 		switch {

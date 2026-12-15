@@ -7,7 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/audryus/lazyver/internal/skill"
 	"github.com/audryus/lazyver/internal/statefile"
 )
 
@@ -69,9 +68,7 @@ func commit(t *testing.T, dir, message string) {
 // so it joins the next commit.
 func addSkill(t *testing.T, dir string) {
 	t.Helper()
-	for _, path := range skill.Paths {
-		run(t, dir, "add", path)
-	}
+	run(t, dir, "add", ".claude", ".agents")
 }
 
 // loadState is a test helper that must succeed.
@@ -591,5 +588,23 @@ func TestInvalidInput(t *testing.T) {
 	}
 	if err := HandleHookMessage(outside, message); err == nil {
 		t.Error("HandleHookMessage() outside a repository = nil error")
+	}
+}
+
+// TestRunSkillFailureKeepsVersion ensures a skill that can't be written does
+// not leave a new version saved behind a failed command.
+func TestRunSkillFailureKeepsVersion(t *testing.T) {
+	gitAvailable(t)
+	repo := newRepo(t)
+	commit(t, repo, "feat: base")
+	blocked := filepath.Join(repo, ".claude", "skills", "lazyver", "SKILL.md")
+	if err := os.MkdirAll(blocked, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Run(statefile.KindSemver, repo); err == nil {
+		t.Error("Run() with a blocked skill path = nil error")
+	}
+	if state, err := statefile.Load(repo); state != nil || err != nil {
+		t.Errorf("state = %+v, err = %v, want none", state, err)
 	}
 }

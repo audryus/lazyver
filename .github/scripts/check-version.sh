@@ -30,8 +30,7 @@ newer() {
 	[ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | vsort | tail -n 1)" = "$1" ]
 }
 
-version=$(sed -n 's/^version: *//p' "$file" | tr -d "\"' ")
-echo "$version" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$' || fail "$file has an invalid version: '$version'."
+version=$(sh .github/scripts/version.sh)
 
 # Listed once, and a failure stops here: an empty list would skip both checks.
 # Not piped: sh has no pipefail, and sed would hide git's failure.
@@ -48,10 +47,8 @@ if [ -n "$latest" ] && ! newer "$version" "$latest"; then
 fi
 
 if [ -n "${BASE_REF:-}" ]; then
-	# A missing base branch would look like a base without .lazyver.yaml.
-	git rev-parse -q --verify "origin/$BASE_REF" >/dev/null || fail "origin/$BASE_REF was not fetched."
-	base=$(git show "origin/$BASE_REF:$file" 2>/dev/null | sed -n 's/^version: *//p' | tr -d "\"' " || true)
-	if [ -n "$base" ] && ! newer "$version" "$base"; then
+	base=$(sh .github/scripts/version.sh "origin/$BASE_REF")
+	if ! newer "$version" "$base"; then
 		fail "$version is not higher than $BASE_REF ($base). $hint"
 	fi
 fi
