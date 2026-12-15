@@ -175,3 +175,23 @@ func TestIsInstalledRequiresMarker(t *testing.T) {
 		t.Error("IsInstalled with foreign commit-msg hook = true, want false")
 	}
 }
+
+// TestInstallErrors covers paths that can't be written.
+func TestInstallErrors(t *testing.T) {
+	// In a git worktree or submodule, .git is a file instead of a directory.
+	worktree := t.TempDir()
+	if err := os.WriteFile(filepath.Join(worktree, ".git"), []byte("gitdir: elsewhere"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := Install(worktree, "/bin/lazyver"); err == nil {
+		t.Error("Install() with a .git file = nil error")
+	}
+
+	unreadable := newFakeRepo(t)
+	if err := os.Mkdir(filepath.Join(unreadable, ".git", "hooks", CommitMsgHook), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := Install(unreadable, "/bin/lazyver"); err == nil {
+		t.Error("Install() with a directory in place of a hook = nil error")
+	}
+}

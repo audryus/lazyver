@@ -96,3 +96,30 @@ func TestFormat(t *testing.T) {
 		t.Errorf("Format() = %q, want v12.3.44", got)
 	}
 }
+
+// TestErrors ensures a broken control file is reported, never mistaken for a
+// missing one (which would restart the version from scratch).
+func TestErrors(t *testing.T) {
+	corrupt := t.TempDir()
+	if err := os.WriteFile(filepath.Join(corrupt, FileName), []byte("major: [oops"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if state, err := Load(corrupt); err == nil || state != nil {
+		t.Errorf("Load(corrupt) = %+v, %v, want an error", state, err)
+	}
+
+	// A non-empty directory in place of the file can't be read or removed.
+	blocked := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(blocked, FileName, "child"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if state, err := Load(blocked); err == nil || state != nil {
+		t.Errorf("Load(blocked) = %+v, %v, want an error", state, err)
+	}
+	if err := Save(blocked, &State{}); err == nil {
+		t.Error("Save(blocked) = nil error")
+	}
+	if err := Remove(blocked); err == nil {
+		t.Error("Remove(blocked) = nil error")
+	}
+}
