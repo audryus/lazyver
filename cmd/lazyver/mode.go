@@ -58,7 +58,8 @@ Rules applied to each commit message not yet accounted for:
 On the first run the whole history is scanned once and .lazyver.yaml is
 created. Later runs only read commits newer than the stored hash. The
 commit-msg hook is (re)installed so future commits bump the version
-automatically.
+automatically, along with a "lazyver" skill that teaches AI agents the
+commit message format.
 
 Examples:
   lazyver semver                     # update version in the current repo
@@ -75,7 +76,8 @@ The flat commit count is split across the three version digits:
 
 On the first run the whole history is counted once and .lazyver.yaml is
 created. Later runs only count new commits. The commit-msg hook is
-(re)installed so future commits bump the version automatically.
+(re)installed so future commits bump the version automatically, along with
+a "lazyver" skill that teaches AI agents the commit message format.
 
 Examples:
   lazyver lazy                       # update version in the current repo

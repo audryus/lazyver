@@ -8,7 +8,6 @@ import (
 	"bytes"
 	"fmt"
 	"os/exec"
-	"path/filepath"
 	"strings"
 )
 
@@ -159,7 +158,8 @@ func IsPublished(dir string) bool {
 // folded the version file into HEAD — every amend fires post-commit again,
 // and without this check the amend/post-commit cycle would never stop.
 func HeadContainsFile(dir, file string) bool {
-	workBlob, err := Run(dir, "hash-object", filepath.Join(dir, file))
+	// Run already works inside dir, so file must stay relative to it.
+	workBlob, err := Run(dir, "hash-object", "--", file)
 	if err != nil || workBlob == "" {
 		return false
 	}
