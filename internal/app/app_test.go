@@ -591,9 +591,9 @@ func TestInvalidInput(t *testing.T) {
 	}
 }
 
-// TestRunSkillFailureKeepsVersion ensures a skill that can't be written does
-// not leave a new version saved behind a failed command.
-func TestRunSkillFailureKeepsVersion(t *testing.T) {
+// TestRunWorksWithoutSkill ensures a skill that can't be written does not stop
+// versioning.
+func TestRunWorksWithoutSkill(t *testing.T) {
 	gitAvailable(t)
 	repo := newRepo(t)
 	commit(t, repo, "feat: base")
@@ -601,10 +601,10 @@ func TestRunSkillFailureKeepsVersion(t *testing.T) {
 	if err := os.MkdirAll(blocked, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Run(statefile.KindSemver, repo); err == nil {
-		t.Error("Run() with a blocked skill path = nil error")
+	if version, err := Run(statefile.KindSemver, repo); err != nil || version != "v0.1.0" {
+		t.Errorf("Run() = %q, %v, want v0.1.0", version, err)
 	}
-	if state, err := statefile.Load(repo); state != nil || err != nil {
-		t.Errorf("state = %+v, err = %v, want none", state, err)
+	if state := loadState(t, repo); state.Version != "v0.1.0" {
+		t.Errorf("saved version = %q, want v0.1.0", state.Version)
 	}
 }
