@@ -76,7 +76,7 @@ jobs:
     if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     # Hard stop for the whole review; the action's own timeouts are per file.
-    timeout-minutes: 15
+    timeout-minutes: 25
     # A new push to the PR cancels the review of the previous one.
     concurrency:
       group: review-${{ github.event.pull_request.number }}
@@ -95,7 +95,7 @@ jobs:
           llm_use_anthropic: ${{ vars.OCR_LLM_USE_ANTHROPIC }}
           ocr_version: 1.14.7
           # Minutes per file/task (default 15), so a large PR can't run for hours.
-          review_task_timeout: '4'
+          review_task_timeout: '10'
           llm_timeout: '120'
           effort: low
           max_tokens_budget: '400000'
