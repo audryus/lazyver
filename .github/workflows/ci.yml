@@ -105,7 +105,7 @@ jobs:
   tag:
     name: Tag release
     needs: test
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/trunk'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -117,11 +117,12 @@ jobs:
       - id: tag
         name: Create tag from .lazyver.yaml
         run: |
-          version=$(sed -n 's/^version: *//p' .lazyver.yaml | tr -d "\"' ")
+          version=$(sh .github/scripts/version.sh)
 
           # The tag already on this commit means this is a re-run.
-          tagged=$(git ls-remote origin "refs/tags/$version^{}" | cut -f1)
-          if [ "$tagged" = "$GITHUB_SHA" ]; then
+          # Annotated tags list their commit under ^{}, lightweight ones don't.
+          tagged=$(git ls-remote origin "refs/tags/$version" "refs/tags/$version^{}")
+          if echo "$tagged" | grep -q "^$GITHUB_SHA"; then
             echo "Tag $version is already on this commit."
           else
             # Valid, not tagged yet and higher than the latest tag.
@@ -133,8 +134,7 @@ jobs:
           fi
           echo "tag=$version" >> "$GITHUB_OUTPUT"
 
-      # A tag pushed with GITHUB_TOKEN does not trigger `on: push: tags`, but
-      # GITHUB_TOKEN may start a workflow by hand, so start Release on the tag.
+      # Release has no tag trigger, so start it on the new tag.
       - name: Start Release on the tag
         env:
           GH_TOKEN: ${{ github.token }}

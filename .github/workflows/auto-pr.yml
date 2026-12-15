@@ -32,7 +32,7 @@ jobs:
       - name: Create or update pull request
         env:
           GH_TOKEN: ${{ github.token }}
-          PAT: ${{ secrets.TOKEN || secrets.GH_TOKEN }}
+          PAT: ${{ secrets.TOKEN }}
           BRANCH: ${{ github.ref_name }}
         run: |
           git fetch -q origin trunk
@@ -42,7 +42,7 @@ jobs:
             exit 0
           fi
 
-          version=$(sed -n 's/^version: *//p' .lazyver.yaml | tr -d "\"' ")
+          version=$(sh .github/scripts/version.sh)
           body=$(printf '**Branch:** `%s` → `trunk`\n\nMerging releases **%s**.\n\n### Commits\n\n%s\n\n<sub>Opened by the Auto PR workflow; the description is refreshed on every push.</sub>\n' \
             "$BRANCH" "$version" "$commits")
 

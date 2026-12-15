@@ -4,9 +4,7 @@
 name: Release
 
 on:
-  push:
-    tags:
-      - "v*.*.*"
+  # No tag trigger: a tag pushed by hand could release untested code.
   workflow_dispatch:
 
 concurrency:
@@ -37,7 +35,7 @@ jobs:
 
       - name: Tag matches .lazyver.yaml
         run: |
-          version=$(sed -n 's/^version: *//p' .lazyver.yaml | tr -d "\"' ")
+          version=$(sh .github/scripts/version.sh)
           if [ "$GITHUB_REF_TYPE" != "tag" ] || [ "$version" != "$VERSION" ]; then
             echo "::error::Release must run on the tag of the version in .lazyver.yaml ($version), not on $GITHUB_REF_TYPE '$VERSION'."
             exit 1
