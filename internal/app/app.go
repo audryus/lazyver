@@ -17,6 +17,7 @@ package app
 
 import (
 	"fmt"
+	"io"
 	"os"
 
 	"github.com/audryus/lazyver/internal/calculator"
@@ -25,6 +26,20 @@ import (
 	"github.com/audryus/lazyver/internal/skill"
 	"github.com/audryus/lazyver/internal/statefile"
 )
+
+// Options adjusts Run. The zero value never asks anything.
+type Options struct {
+	// Skills replaces the installed agent skills (see skill.Names). Nil keeps
+	// them; an empty list means no skill.
+	Skills []string
+	// AskSkills asks the user which skills to install. It is only called when
+	// none is installed and the user never refused them. Nil means nobody can
+	// answer. An error stops Run before it changes anything.
+	AskSkills func() ([]string, error)
+	// DryRun, when set, receives a description of what Run would do. Nothing
+	// is written to the repository and nothing is asked.
+	DryRun io.Writer
+}
 
 // Run synchronizes the version file of the repository containing dir (the root
 // or any subdirectory) using the given versioning kind,
@@ -41,8 +56,10 @@ import (
 //   - The hook is installed/refreshed unconditionally so the binary path is
 //     always up to date.
 //   - The skill teaching AI agents the commit format is written to the
-//     working tree but not staged: committing it is up to the user.
-func Run(kind, dir string) (string, error) {
+//     working tree but not staged: committing it is up to the user. The
+//     installed files are the user's choice of skills; only "none" is saved
+//     in the version file.
+func Run(kind, dir string, opts Options) (string, error) {
 	kind, err := calculator.NormalizeKind(kind)
 	if err != nil {
 		return "", err
@@ -65,6 +82,8 @@ func Run(kind, dir string) (string, error) {
 	// lastHash with no new commits to apply) is deferred to the next hook
 	// invocation, so a manual run never leaves the working tree dirty.
 	dirty := false
+	previous := ""
+	var changes []string
 
 	if state == nil {
 		state, err = initialize(dir, kind)
@@ -77,26 +96,100 @@ func Run(kind, dir string) (string, error) {
 			return "", fmt.Errorf("repository initialized with kind %q; refusing to run with %q (delete %s to reset)",
 				state.Kind, kind, statefile.FileName)
 		}
-		applied, err := increment(dir, state)
-		if err != nil {
+		previous = state.Version
+		if err := increment(dir, state); err != nil {
 			return "", err
 		}
-		dirty = applied > 0
+		dirty = state.Version != previous
 	}
 
-	if err := installHook(dir); err != nil {
+	skills, chosen, err := chooseSkills(dir, state.Skills == statefile.SkillsNone, opts)
+	if err != nil {
+		return "", err
+	}
+	if chosen {
+		saved := ""
+		if len(skills) == 0 {
+			saved = statefile.SkillsNone
+		}
+		dirty = dirty || state.Skills != saved
+		state.Skills = saved
+	}
+	dryRun := opts.DryRun != nil
+
+	hookChanges, err := installHook(dir, dryRun)
+	if err != nil {
 		return "", err
 	}
 	if dirty {
-		if err := statefile.Save(dir, state); err != nil {
-			return "", err
+		action := "update "
+		if previous == "" {
+			action = "create "
+		}
+		changes = append(changes, action+statefile.FileName)
+		if !dryRun {
+			if err := statefile.Save(dir, state); err != nil {
+				return "", err
+			}
 		}
 	}
+	changes = append(changes, hookChanges...)
 	// The skill only helps AI agents; versioning works without it.
-	if err := skill.Install(dir, state.Kind); err != nil {
+	skillChanges, err := skill.Install(dir, state.Kind, skills, dryRun)
+	if err != nil {
 		fmt.Fprintf(os.Stderr, "lazyver: warning: AI agent skill not installed: %v\n", err)
 	}
+	if chosen {
+		removed, err := skill.RemoveOthers(dir, skills, dryRun)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "lazyver: warning: AI agent skill not removed: %v\n", err)
+		}
+		skillChanges = append(skillChanges, removed...)
+	}
+	if dryRun {
+		describe(opts.DryRun, previous, state.Version, append(changes, skillChanges...))
+	}
 	return state.Version, nil
+}
+
+// describe writes the result of a dry run to w.
+func describe(w io.Writer, previous, version string, changes []string) {
+	switch previous {
+	case "":
+		fmt.Fprintf(w, "version: %s (new)\n", version)
+	case version:
+		fmt.Fprintf(w, "version: %s (unchanged)\n", version)
+	default:
+		fmt.Fprintf(w, "version: %s -> %s\n", previous, version)
+	}
+	for _, change := range changes {
+		fmt.Fprintf(w, "would %s\n", change)
+	}
+	if len(changes) == 0 {
+		fmt.Fprintln(w, "nothing to change")
+	}
+}
+
+// chooseSkills decides which skills to install: the ones in opts, the ones
+// already in the repository, or the user's answer. refused tells that the user
+// said "none" before. chosen tells whether the user decided just now. When
+// nobody can answer, every skill is installed.
+func chooseSkills(dir string, refused bool, opts Options) (skills []string, chosen bool, err error) {
+	if opts.Skills != nil {
+		return opts.Skills, true, nil
+	}
+	if installed := skill.Installed(dir); len(installed) > 0 || refused {
+		return installed, false, nil
+	}
+	if opts.AskSkills == nil {
+		return skill.Names(), false, nil
+	}
+	if opts.DryRun != nil {
+		fmt.Fprintln(opts.DryRun, "would ask which AI agents get the skill (all are listed below)")
+		return skill.Names(), false, nil
+	}
+	skills, err = opts.AskSkills()
+	return skills, err == nil, err
 }
 
 // HandleHookMessage is the entry point used by the commit-msg hook. It reads
@@ -229,59 +322,58 @@ func initialize(dir, kind string) (*statefile.State, error) {
 	return state, nil
 }
 
-// increment brings an existing state up to date by inspecting only the
-// commits created after state.LastHash. The PendingCount skip is a legacy
-// reconciliation path: since HandlePostCommit now anchors lastHash right
-// after every hook-driven commit, pendingCount is normally zero here and
-// nothing needs to be skipped.
-//
-// It returns how many NEW commits were actually applied (zero means the
-// state was already up to date and callers may skip persisting it).
-func increment(dir string, state *statefile.State) (int, error) {
+// increment brings an existing state up to date, in memory, by inspecting only
+// the commits created after state.LastHash. The state needs saving only when
+// the version changed: otherwise the next run reaches the same result again.
+func increment(dir string, state *statefile.State) error {
 	commits, err := gitrepo.CommitsBetween(dir, state.LastHash)
 	if err != nil {
-		return 0, err
+		return err
 	}
-
-	// Legacy states (written before post-commit anchoring existed, or when
-	// the amend was skipped for a published HEAD) may still carry pending
-	// commits: they are always the most recent ones, so skip exactly
-	// PendingCount of them from the tail.
-	skip := state.PendingCount
-	if skip > len(commits) {
-		skip = len(commits)
+	messages := make([]string, 0, len(commits))
+	for _, c := range commits {
+		messages = append(messages, c.Message)
 	}
-	commits = commits[:len(commits)-skip]
-	// Bookkeeping is updated in memory even when nothing is applied; it
-	// only reaches disk if the caller decides the change is material.
-	defer func() { state.PendingCount = 0 }()
+	messages = dropPending(messages, state.Kind, state.PendingCount)
 
 	switch state.Kind {
 	case statefile.KindLazy:
-		calculator.ApplyLazy(state, len(commits))
+		calculator.ApplyLazy(state, len(messages))
 	default:
-		messages := make([]string, 0, len(commits))
-		for _, c := range commits {
-			messages = append(messages, c.Message)
-		}
 		calculator.ApplySemVer(state, messages)
 	}
 
 	headHash, err := gitrepo.HeadHash(dir)
 	if err != nil {
-		return 0, fmt.Errorf("resolve HEAD: %w", err)
+		return fmt.Errorf("resolve HEAD: %w", err)
 	}
 	state.LastHash = headHash
-	return len(commits), nil
+	state.PendingCount = 0
+	return nil
+}
+
+// dropPending removes from messages (oldest first) the most recent commits the
+// hook already counted. pending counts only commits that bumped the version, so
+// the ones that never bump must not use it up: that would leave an older,
+// already counted commit in the list.
+func dropPending(messages []string, kind string, pending int) []string {
+	end := len(messages)
+	for end > 0 && pending > 0 {
+		end--
+		if kind == statefile.KindLazy || calculator.ApplySemVerSingle(new(statefile.State), messages[end]) {
+			pending--
+		}
+	}
+	return messages[:end]
 }
 
 // installHook delegates to hookmgr, resolving the running binary path so
 // the generated script keeps working even after `go install` upgrades move
 // the binary around.
-func installHook(dir string) error {
+func installHook(dir string, dryRun bool) ([]string, error) {
 	binaryPath, err := os.Executable()
 	if err != nil {
-		return fmt.Errorf("resolve lazyver executable path: %w", err)
+		return nil, fmt.Errorf("resolve lazyver executable path: %w", err)
 	}
-	return hookmgr.Install(dir, binaryPath)
+	return hookmgr.Install(dir, binaryPath, dryRun)
 }

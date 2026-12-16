@@ -1,12 +1,17 @@
 package app
 
 import (
+	"errors"
+	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/audryus/lazyver/internal/skill"
 	"github.com/audryus/lazyver/internal/statefile"
 )
 
@@ -90,7 +95,7 @@ func TestRunInitializesFromFullHistory(t *testing.T) {
 	commit(t, repo, "fix: patch core")
 	commit(t, repo, "fix: patch again")
 
-	version, err := Run(statefile.KindSemver, repo)
+	version, err := Run(statefile.KindSemver, repo, Options{})
 	if err != nil {
 		t.Fatalf("Run() error = %v", err)
 	}
@@ -118,7 +123,7 @@ func TestBothHooksInstalled(t *testing.T) {
 	gitAvailable(t)
 	repo := newRepo(t)
 	commit(t, repo, "feat: one")
-	if _, err := Run(statefile.KindSemver, repo); err != nil {
+	if _, err := Run(statefile.KindSemver, repo, Options{}); err != nil {
 		t.Fatal(err)
 	}
 	for _, name := range []string{"commit-msg", "post-commit"} {
@@ -135,13 +140,13 @@ func TestRunIncrementalOnlyNewCommits(t *testing.T) {
 	gitAvailable(t)
 	repo := newRepo(t)
 	commit(t, repo, "feat: one")
-	if _, err := Run(statefile.KindSemver, repo); err != nil {
+	if _, err := Run(statefile.KindSemver, repo, Options{}); err != nil {
 		t.Fatal(err)
 	}
 
 	commit(t, repo, "fix: two")
 	commit(t, repo, "chore: three")
-	version, err := Run(statefile.KindSemver, repo)
+	version, err := Run(statefile.KindSemver, repo, Options{})
 	if err != nil {
 		t.Fatalf("Run() error = %v", err)
 	}
@@ -159,7 +164,7 @@ func TestHookBumpThenRunNoDoubleCount(t *testing.T) {
 	gitAvailable(t)
 	repo := newRepo(t)
 	commit(t, repo, "feat: base")
-	if _, err := Run(statefile.KindSemver, repo); err != nil { // v0.1.0
+	if _, err := Run(statefile.KindSemver, repo, Options{}); err != nil { // v0.1.0
 		t.Fatal(err)
 	}
 
@@ -201,7 +206,7 @@ func TestHookBumpThenRunNoDoubleCount(t *testing.T) {
 	}
 
 	// Reconciliation run: nothing new to count, no double bump.
-	version, err := Run(statefile.KindSemver, repo)
+	version, err := Run(statefile.KindSemver, repo, Options{})
 	if err != nil {
 		t.Fatalf("Run() error = %v", err)
 	}
@@ -217,7 +222,7 @@ func TestManualRunKeepsTreeClean(t *testing.T) {
 	gitAvailable(t)
 	repo := newRepo(t)
 	commit(t, repo, "feat: one")
-	if _, err := Run(statefile.KindSemver, repo); err != nil {
+	if _, err := Run(statefile.KindSemver, repo, Options{}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -235,7 +240,7 @@ func TestManualRunKeepsTreeClean(t *testing.T) {
 	}
 
 	// A manual run right after must not dirty the working tree.
-	version, err := Run(statefile.KindSemver, repo)
+	version, err := Run(statefile.KindSemver, repo, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -261,7 +266,7 @@ func TestHandlePostCommitWithoutPending(t *testing.T) {
 	gitAvailable(t)
 	repo := newRepo(t)
 	commit(t, repo, "feat: one")
-	if _, err := Run(statefile.KindSemver, repo); err != nil {
+	if _, err := Run(statefile.KindSemver, repo, Options{}); err != nil {
 		t.Fatal(err)
 	}
 	headBefore := headHash(t, repo)
@@ -294,7 +299,7 @@ func TestLazyModeEndToEnd(t *testing.T) {
 	commit(t, repo, "fourth")
 	commit(t, repo, "fifth")
 
-	version, err := Run(statefile.KindLazy, repo)
+	version, err := Run(statefile.KindLazy, repo, Options{})
 	if err != nil {
 		t.Fatalf("Run() error = %v", err)
 	}
@@ -312,7 +317,7 @@ func TestLazyModeEndToEnd(t *testing.T) {
 		t.Fatalf("HandlePostCommit() error = %v", err)
 	}
 
-	if version, _ = Run(statefile.KindLazy, repo); version != "v0.0.6" {
+	if version, _ = Run(statefile.KindLazy, repo, Options{}); version != "v0.0.6" {
 		t.Errorf("version = %q, want v0.0.6", version)
 	}
 }
@@ -323,17 +328,17 @@ func TestRunKindMismatch(t *testing.T) {
 	gitAvailable(t)
 	repo := newRepo(t)
 	commit(t, repo, "feat: one")
-	if _, err := Run(statefile.KindSemver, repo); err != nil {
+	if _, err := Run(statefile.KindSemver, repo, Options{}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Run(statefile.KindLazy, repo); err == nil {
+	if _, err := Run(statefile.KindLazy, repo, Options{}); err == nil {
 		t.Error("Run with different kind should fail")
 	}
 }
 
 // TestRunOutsideRepository fails fast on non-git directories.
 func TestRunOutsideRepository(t *testing.T) {
-	if _, err := Run(statefile.KindSemver, t.TempDir()); err == nil {
+	if _, err := Run(statefile.KindSemver, t.TempDir(), Options{}); err == nil {
 		t.Error("Run outside a repository should fail")
 	}
 }
@@ -399,7 +404,7 @@ func TestHandlePostCommitFoldsOnceThenStops(t *testing.T) {
 	gitAvailable(t)
 	repo := newRepo(t)
 	commit(t, repo, "feat: base")
-	if _, err := Run(statefile.KindSemver, repo); err != nil {
+	if _, err := Run(statefile.KindSemver, repo, Options{}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -436,7 +441,7 @@ func TestHandlePostCommitNoOpWhenFileAlreadyInCommit(t *testing.T) {
 	gitAvailable(t)
 	repo := newRepo(t)
 	commit(t, repo, "feat: base")
-	if _, err := Run(statefile.KindSemver, repo); err != nil {
+	if _, err := Run(statefile.KindSemver, repo, Options{}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -461,7 +466,7 @@ func TestRunOnUnbornBranch(t *testing.T) {
 	gitAvailable(t)
 	repo := newRepo(t) // zero commits
 
-	version, err := Run(statefile.KindSemver, repo)
+	version, err := Run(statefile.KindSemver, repo, Options{})
 	if err != nil {
 		t.Fatalf("Run() on unborn branch error = %v", err)
 	}
@@ -503,7 +508,7 @@ func TestHookInitializesOnFirstCommit(t *testing.T) {
 	}
 
 	// Reconciliation must not recount the hook-bumped commit.
-	version, err := Run(statefile.KindSemver, repo)
+	version, err := Run(statefile.KindSemver, repo, Options{})
 	if err != nil {
 		t.Fatalf("reconcile Run() error = %v", err)
 	}
@@ -518,7 +523,7 @@ func TestHandlePostCommitNeverAmendsPublished(t *testing.T) {
 	gitAvailable(t)
 	repo := newRepo(t)
 	commit(t, repo, "feat: base")
-	if _, err := Run(statefile.KindSemver, repo); err != nil {
+	if _, err := Run(statefile.KindSemver, repo, Options{}); err != nil {
 		t.Fatal(err)
 	}
 	bumpCycle(t, repo, "fix: pushed", true)
@@ -545,7 +550,7 @@ func TestRunRefusesForeignHook(t *testing.T) {
 	if err := os.WriteFile(hook, []byte("#!/bin/sh\necho mine\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Run(statefile.KindSemver, repo); err == nil || !strings.Contains(err.Error(), "refusing to overwrite") {
+	if _, err := Run(statefile.KindSemver, repo, Options{}); err == nil || !strings.Contains(err.Error(), "refusing to overwrite") {
 		t.Errorf("Run() error = %v, want a refusal", err)
 	}
 	if state, err := statefile.Load(repo); state != nil || err != nil {
@@ -557,7 +562,7 @@ func TestRunRefusesForeignHook(t *testing.T) {
 // hooks stop the commit instead of writing a wrong version.
 func TestInvalidInput(t *testing.T) {
 	gitAvailable(t)
-	if _, err := Run("calver", newRepo(t)); err == nil {
+	if _, err := Run("calver", newRepo(t), Options{}); err == nil {
 		t.Error("Run() with an unknown kind = nil error")
 	}
 	if err := HandleHookMessage(newRepo(t), filepath.Join(t.TempDir(), "missing")); err == nil {
@@ -572,7 +577,7 @@ func TestInvalidInput(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(corrupt, statefile.FileName), []byte("major: [oops"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Run(statefile.KindSemver, corrupt); err == nil {
+	if _, err := Run(statefile.KindSemver, corrupt, Options{}); err == nil {
 		t.Error("Run() with a corrupt version file = nil error")
 	}
 	if err := HandleHookMessage(corrupt, message); err == nil {
@@ -601,7 +606,7 @@ func TestRunWorksWithoutSkill(t *testing.T) {
 	if err := os.MkdirAll(blocked, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if version, err := Run(statefile.KindSemver, repo); err != nil || version != "v0.1.0" {
+	if version, err := Run(statefile.KindSemver, repo, Options{}); err != nil || version != "v0.1.0" {
 		t.Errorf("Run() = %q, %v, want v0.1.0", version, err)
 	}
 	if state := loadState(t, repo); state.Version != "v0.1.0" {
@@ -620,7 +625,7 @@ func TestRunFromSubdirectory(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if version, err := Run(statefile.KindSemver, sub); err != nil || version != "v0.1.0" {
+	if version, err := Run(statefile.KindSemver, sub, Options{}); err != nil || version != "v0.1.0" {
 		t.Fatalf("Run() = %q, %v, want v0.1.0", version, err)
 	}
 	if entries, err := os.ReadDir(sub); err != nil || len(entries) != 0 {
@@ -635,7 +640,140 @@ func TestRunFromSubdirectory(t *testing.T) {
 	}
 
 	commit(t, repo, "fix: more")
-	if version, err := Run(statefile.KindSemver, repo); err != nil || version != "v0.1.1" {
+	if version, err := Run(statefile.KindSemver, repo, Options{}); err != nil || version != "v0.1.1" {
 		t.Errorf("Run() from the root = %q, %v, want v0.1.1", version, err)
+	}
+}
+
+// snapshot returns the content of every file under dir, hooks included.
+func snapshot(t *testing.T, dir string) map[string]string {
+	t.Helper()
+	files := map[string]string{}
+	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		data, err := os.ReadFile(path)
+		files[path] = string(data)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return files
+}
+
+// TestRunSkillChoice asks once; afterwards the installed files, or a saved
+// "none", are the answer.
+func TestRunSkillChoice(t *testing.T) {
+	gitAvailable(t)
+	repo := newRepo(t)
+	commit(t, repo, "feat: first")
+
+	cancelled := errors.New("cancelled")
+	before := snapshot(t, repo)
+	_, err := Run(statefile.KindSemver, repo, Options{AskSkills: func() ([]string, error) { return nil, cancelled }})
+	if !errors.Is(err, cancelled) || !maps.Equal(before, snapshot(t, repo)) {
+		t.Fatalf("Run() error = %v, want the cancellation and no change", err)
+	}
+
+	asked := 0
+	answer := func(skills ...string) Options {
+		return Options{AskSkills: func() ([]string, error) {
+			asked++
+			return append([]string{}, skills...), nil
+		}}
+	}
+	for _, step := range []struct {
+		name  string
+		opts  Options
+		asked int
+		want  []string
+		saved string
+	}{
+		{"answer", answer("claude"), 1, []string{"claude"}, ""},
+		{"not asked again", answer("agents"), 1, []string{"claude"}, ""},
+		{"no terminal", Options{}, 1, []string{"claude"}, ""},
+		{"switch", Options{Skills: []string{"agents"}}, 1, []string{"agents"}, ""},
+		{"refuse", Options{Skills: []string{}}, 1, nil, statefile.SkillsNone},
+		{"refusal remembered", answer("claude"), 1, nil, statefile.SkillsNone},
+		{"change of mind", Options{Skills: []string{"claude"}}, 1, []string{"claude"}, ""},
+	} {
+		if version, err := Run(statefile.KindSemver, repo, step.opts); err != nil || version != "v0.1.0" {
+			t.Fatalf("%s: Run() = %q, %v, want v0.1.0", step.name, version, err)
+		}
+		if got := skill.Installed(repo); asked != step.asked || !slices.Equal(got, step.want) || loadState(t, repo).Skills != step.saved {
+			t.Errorf("%s: asked %d times, installed %v, saved %q; want %d, %v, %q",
+				step.name, asked, got, loadState(t, repo).Skills, step.asked, step.want, step.saved)
+		}
+	}
+}
+
+// TestDryRun ensures the changes are described but never made.
+func TestDryRun(t *testing.T) {
+	gitAvailable(t)
+	repo := newRepo(t)
+	commit(t, repo, "feat: first")
+
+	check := func(opts Options, version string, wants ...string) {
+		t.Helper()
+		var out strings.Builder
+		opts.DryRun = &out
+		before := snapshot(t, repo)
+		got, err := Run(statefile.KindSemver, repo, opts)
+		if err != nil || got != version {
+			t.Fatalf("Run() = %q, %v, want %s", got, err, version)
+		}
+		if !maps.Equal(before, snapshot(t, repo)) {
+			t.Error("the dry run changed the repository")
+		}
+		for _, want := range wants {
+			if !strings.Contains(out.String(), want+"\n") {
+				t.Errorf("missing %q in:\n%s", want, out.String())
+			}
+		}
+	}
+
+	ask := func() ([]string, error) { t.Error("the dry run asked a question"); return nil, nil }
+	check(Options{AskSkills: ask}, "v0.1.0", "version: v0.1.0 (new)", "would create .lazyver.yaml",
+		"would create .git/hooks/commit-msg", "would create .git/hooks/post-commit",
+		"would create .claude/skills/lazyver/SKILL.md", "would create .agents/skills/lazyver/SKILL.md")
+
+	if _, err := Run(statefile.KindSemver, repo, Options{}); err != nil {
+		t.Fatal(err)
+	}
+	check(Options{}, "v0.1.0", "version: v0.1.0 (unchanged)", "nothing to change")
+
+	commit(t, repo, "fix: second")
+	check(Options{Skills: []string{"claude"}}, "v0.1.1", "version: v0.1.0 -> v0.1.1",
+		"would update .lazyver.yaml", "would remove .agents/skills/lazyver/SKILL.md")
+}
+
+// TestRunPendingWithUntypedCommits reproduces a real upgrade: the hook counted
+// commits with untyped ones in between, and a later run counted the oldest of
+// them twice.
+func TestRunPendingWithUntypedCommits(t *testing.T) {
+	gitAvailable(t)
+	repo := newRepo(t)
+	for _, message := range []string{"Scaffold", "docs: readme", "Add sign-in", "Add forwards", "fix: login"} {
+		commit(t, repo, message)
+	}
+	state := &statefile.State{Version: "v0.1.1", Minor: 1, Patch: 1, Kind: statefile.KindSemver, PendingCount: 2}
+	if err := statefile.Save(repo, state); err != nil {
+		t.Fatal(err)
+	}
+	before := loadState(t, repo)
+	if version, err := Run(statefile.KindSemver, repo, Options{}); err != nil || version != "v0.1.1" {
+		t.Errorf("Run() = %q, %v, want v0.1.1", version, err)
+	}
+	if after := loadState(t, repo); !after.Last.Equal(before.Last) {
+		t.Error("the version file was rewritten without a new version")
+	}
+	// A commit the hook did not see, older than the pending ones, still counts.
+	if err := statefile.Save(repo, &statefile.State{Version: "v0.0.1", Patch: 1, Kind: statefile.KindSemver, PendingCount: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if version, err := Run(statefile.KindSemver, repo, Options{}); err != nil || version != "v0.1.0" {
+		t.Errorf("Run() = %q, %v, want v0.1.0", version, err)
 	}
 }

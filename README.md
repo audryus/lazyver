@@ -115,13 +115,27 @@ AI coding agents don't know lazyver, so `lazyver semver` and `lazyver lazy`
 also write a skill that explains the commit message format (including the blank
 line after the title), how your mode bumps the version and what the hooks do:
 
-- `.claude/skills/lazyver/SKILL.md` for Claude Code
-- `.agents/skills/lazyver/SKILL.md` for other agents that read this shared folder
+- `claude`: `.claude/skills/lazyver/SKILL.md` for Claude Code
+- `agents`: `.agents/skills/lazyver/SKILL.md` for other agents that read this shared folder
 
-Commit both files so everyone's agents get them; lazyver does not stage them.
+The first run in a terminal asks which ones you want. After that lazyver looks
+at what is installed and keeps exactly that up to date. Use `--skills` to answer
+without the question, or to change your mind later:
+
+```sh
+lazyver semver --skills claude         # only Claude Code
+lazyver semver --skills claude,agents  # both
+lazyver semver --skills none           # no skill
+```
+
+Skills you leave out of `--skills` are removed, unless you edited them as
+described below. The answer "none" is saved in `.lazyver.yaml` (`skills: none`),
+so you are not asked again. Without a terminal (CI, scripts) nothing is asked:
+when no skill is installed, lazyver installs both.
+
+Commit the skill files so everyone's agents get them; lazyver does not stage them.
 They are refreshed on every run. To write your own version, remove the
 `<!-- installed by lazyver ... -->` line and lazyver will leave the file alone.
-A deleted file is created again on the next run.
 
 ## CLI reference
 
@@ -129,8 +143,22 @@ A deleted file is created again on the next run.
 |---|---|
 | `--path` | Path to the target repository, or any folder inside it: files are always written at the repository root. Defaults to `.` |
 | `-o`, `--output` | Print the resulting version (e.g. `v1.2.3`) to stdout |
+| `--skills` | AI agent skills to install: `claude`, `agents` or `none` (comma-separated) |
+| `--dry-run` | Show the new version and the files that would change, without writing anything |
 | `-h`, `--help` | Show detailed help for any command |
 | `--version` | Show the binary version. Release builds report the release tag; binaries installed with `go install ...@vx.y.z` report that module version; local source builds show `dev` |
+
+## Updating lazyver
+
+After installing a new version, run your mode again in each repository:
+
+```sh
+lazyver semver --dry-run  # see what would change
+lazyver semver            # update the git hooks and the AI agent skill
+```
+
+Your version stays the same unless there are commits that were never counted
+(for example, made where the hooks were not installed).
 
 ## Manual hook integration
 

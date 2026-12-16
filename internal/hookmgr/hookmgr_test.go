@@ -23,7 +23,7 @@ func newFakeRepo(t *testing.T) string {
 func TestInstall(t *testing.T) {
 	repo := newFakeRepo(t)
 
-	if err := Install(repo, "/usr/local/bin/lazyver"); err != nil {
+	if _, err := Install(repo, "/usr/local/bin/lazyver", false); err != nil {
 		t.Fatalf("Install() error = %v", err)
 	}
 
@@ -61,7 +61,7 @@ func TestInstall(t *testing.T) {
 	}
 
 	// Reinstall with a different binary path must replace the old one.
-	if err := Install(repo, "/opt/bin/lazyver"); err != nil {
+	if _, err := Install(repo, "/opt/bin/lazyver", false); err != nil {
 		t.Fatalf("reinstall error = %v", err)
 	}
 	data, _ = os.ReadFile(hookPath)
@@ -76,7 +76,7 @@ func TestIsInstalled(t *testing.T) {
 	if IsInstalled(repo) {
 		t.Error("IsInstalled before install = true, want false")
 	}
-	if err := Install(repo, "/bin/lazyver"); err != nil {
+	if _, err := Install(repo, "/bin/lazyver", false); err != nil {
 		t.Fatal(err)
 	}
 	if !IsInstalled(repo) {
@@ -98,7 +98,7 @@ func TestInstallCreatesHooksDir(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(repo, ".git"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := Install(repo, "/bin/lazyver"); err != nil {
+	if _, err := Install(repo, "/bin/lazyver", false); err != nil {
 		t.Fatalf("Install() without hooks dir error = %v", err)
 	}
 }
@@ -116,7 +116,7 @@ func TestInstallRefusesForeignHook(t *testing.T) {
 		}
 	}
 
-	err := Install(repo, "/bin/lazyver")
+	_, err := Install(repo, "/bin/lazyver", false)
 	if err == nil {
 		t.Fatal("Install() over a foreign hook = nil error, want refusal")
 	}
@@ -139,7 +139,7 @@ func TestInstallRefusesForeignHook(t *testing.T) {
 	if werr := os.WriteFile(msgPath, []byte("#!/bin/sh\n"+Marker+"\nexec x\n"), 0o755); werr != nil {
 		t.Fatal(werr)
 	}
-	if err := Install(repo, "/bin/lazyver"); err == nil {
+	if _, err := Install(repo, "/bin/lazyver", false); err == nil {
 		t.Error("Install() with one foreign hook = nil error, want refusal")
 	}
 }
@@ -148,10 +148,10 @@ func TestInstallRefusesForeignHook(t *testing.T) {
 // freely overwritten (binary path refresh).
 func TestInstallReplacesOwnHook(t *testing.T) {
 	repo := newFakeRepo(t)
-	if err := Install(repo, "/old/lazyver"); err != nil {
+	if _, err := Install(repo, "/old/lazyver", false); err != nil {
 		t.Fatal(err)
 	}
-	if err := Install(repo, "/new/lazyver"); err != nil {
+	if _, err := Install(repo, "/new/lazyver", false); err != nil {
 		t.Fatalf("Install() over own hook error = %v", err)
 	}
 	data, err := os.ReadFile(filepath.Join(repo, ".git/hooks", CommitMsgHook))
@@ -183,7 +183,7 @@ func TestInstallErrors(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(worktree, ".git"), []byte("gitdir: elsewhere"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := Install(worktree, "/bin/lazyver"); err == nil {
+	if _, err := Install(worktree, "/bin/lazyver", false); err == nil {
 		t.Error("Install() with a .git file = nil error")
 	}
 
@@ -191,7 +191,7 @@ func TestInstallErrors(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(unreadable, ".git", "hooks", CommitMsgHook), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := Install(unreadable, "/bin/lazyver"); err == nil {
+	if _, err := Install(unreadable, "/bin/lazyver", false); err == nil {
 		t.Error("Install() with a directory in place of a hook = nil error")
 	}
 }

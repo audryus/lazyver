@@ -27,23 +27,29 @@ const (
 	KindLazy   = "lazy"   // Bumps driven purely by the number of commits.
 )
 
+// SkillsNone is the value of State.Skills when the user wants no agent skill.
+const SkillsNone = "none"
+
 // State is the on-disk representation of lazyver's knowledge about a
 // repository.
 type State struct {
-	Version  string    `yaml:"version"`  // Human-readable version, e.g. "v1.2.3".
-	Major    int       `yaml:"major"`    // Major component of the version.
-	Minor    int       `yaml:"minor"`    // Minor component of the version.
-	Patch    int       `yaml:"patch"`    // Patch component of the version.
-	Kind     string    `yaml:"kind"`        // Versioning mode: "semver" or "lazy".
-	LastHash string    `yaml:"lastHash"`    // Hash of the last commit already counted.
+	Version  string `yaml:"version"`  // Human-readable version, e.g. "v1.2.3".
+	Major    int    `yaml:"major"`    // Major component of the version.
+	Minor    int    `yaml:"minor"`    // Minor component of the version.
+	Patch    int    `yaml:"patch"`    // Patch component of the version.
+	Kind     string `yaml:"kind"`     // Versioning mode: "semver" or "lazy".
+	LastHash string `yaml:"lastHash"` // Hash of the last commit already counted.
 	// PendingCount is how many recent commits were already bumped by the
 	// commit-msg hook but not yet reconciled into lastHash. Reconciliation
 	// always skips exactly this many most-recent commits. The value survives
 	// the post-commit phase on purpose: rewriting it there would leave the
 	// working tree dirty (or require another amend), so the next manual Run
 	// settles it instead.
-	PendingCount int       `yaml:"pendingCount"` // Hook bumps awaiting reconciliation.
-	Last         time.Time `yaml:"last"`         // Timestamp of the moment the file was last written.
+	PendingCount int `yaml:"pendingCount"` // Hook bumps awaiting reconciliation.
+	// Skills is SkillsNone when the user refused the agent skills, so they are
+	// not asked again. Otherwise it is empty: the installed files are the choice.
+	Skills string    `yaml:"skills,omitempty"`
+	Last   time.Time `yaml:"last"` // Timestamp of the moment the file was last written.
 }
 
 // Load reads the state file from dir. It returns:
