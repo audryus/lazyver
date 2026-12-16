@@ -608,3 +608,34 @@ func TestRunWorksWithoutSkill(t *testing.T) {
 		t.Errorf("saved version = %q, want v0.1.0", state.Version)
 	}
 }
+
+// TestRunFromSubdirectory ensures everything is written at the repository
+// root, and that a later run from the root uses the same version file.
+func TestRunFromSubdirectory(t *testing.T) {
+	gitAvailable(t)
+	repo := newRepo(t)
+	commit(t, repo, "feat: base")
+	sub := filepath.Join(repo, "some", "folder")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	if version, err := Run(statefile.KindSemver, sub); err != nil || version != "v0.1.0" {
+		t.Fatalf("Run() = %q, %v, want v0.1.0", version, err)
+	}
+	if entries, err := os.ReadDir(sub); err != nil || len(entries) != 0 {
+		t.Errorf("files written in the subdirectory: %v (err = %v)", entries, err)
+	}
+	loadState(t, repo)
+	if !hookInstalled(t, repo) {
+		t.Error("hook not installed at the root")
+	}
+	if _, err := os.Stat(filepath.Join(repo, ".claude", "skills", "lazyver", "SKILL.md")); err != nil {
+		t.Errorf("skill not installed at the root: %v", err)
+	}
+
+	commit(t, repo, "fix: more")
+	if version, err := Run(statefile.KindSemver, repo); err != nil || version != "v0.1.1" {
+		t.Errorf("Run() from the root = %q, %v, want v0.1.1", version, err)
+	}
+}

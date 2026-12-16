@@ -85,7 +85,7 @@ Examples:
   lazyver lazy --path ../other       # operate on another repository`
 
 	for _, c := range []*cobra.Command{semverCmd, lazyCmd} {
-		c.Flags().StringVar(&pathFlag, "path", "./", "Path to the repository (directory containing .git)")
+		c.Flags().StringVar(&pathFlag, "path", "./", "Path to the repository, or any folder inside it")
 		c.Flags().BoolVarP(&printFlag, "output", "o", false, "Print the resulting version to stdout")
 	}
 

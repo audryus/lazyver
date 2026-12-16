@@ -26,7 +26,8 @@ import (
 	"github.com/audryus/lazyver/internal/statefile"
 )
 
-// Run synchronizes the version file in dir using the given versioning kind,
+// Run synchronizes the version file of the repository containing dir (the root
+// or any subdirectory) using the given versioning kind,
 // installs the git hooks and the agent skill, and returns the current version
 // string (e.g. "v1.2.3").
 //
@@ -46,9 +47,13 @@ func Run(kind, dir string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if !gitrepo.IsRepository(dir) {
-		return "", fmt.Errorf("%q is not inside a git working tree", dir)
+	// The version file, hooks and skill belong at the root, even when lazyver
+	// runs from a subdirectory.
+	root, err := gitrepo.Root(dir)
+	if err != nil {
+		return "", fmt.Errorf("%q is not inside a git working tree: %w", dir, err)
 	}
+	dir = root
 
 	state, err := statefile.Load(dir)
 	if err != nil {

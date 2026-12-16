@@ -60,6 +60,12 @@ func IsRepository(dir string) bool {
 	return err == nil && out == "true"
 }
 
+// Root returns the top directory of the working tree that contains dir, which
+// may be any of its subdirectories. It fails outside a working tree.
+func Root(dir string) (string, error) {
+	return Run(dir, "rev-parse", "--show-toplevel")
+}
+
 // HeadHash returns the full hash of the current HEAD commit.
 //
 // It returns an error when HEAD cannot be resolved, which happens for

@@ -95,7 +95,8 @@ func TestInstallKeepsUnchangedFile(t *testing.T) {
 	}
 }
 
-// TestInstallUnreadable ensures a path that can't be read is reported.
+// TestInstallUnreadable ensures a path that can't be read is reported, and
+// does not stop the other location from being written.
 func TestInstallUnreadable(t *testing.T) {
 	repo := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(repo, paths[0]), 0o755); err != nil {
@@ -103,5 +104,8 @@ func TestInstallUnreadable(t *testing.T) {
 	}
 	if err := Install(repo, statefile.KindSemver); err == nil {
 		t.Error("Install() with a directory in place of the skill = nil error")
+	}
+	if got := read(t, repo, paths[1]); !strings.Contains(got, Marker) {
+		t.Error("the other location was not installed")
 	}
 }
