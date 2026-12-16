@@ -127,7 +127,7 @@ A deleted file is created again on the next run.
 
 | Flag | Description |
 |---|---|
-| `--path` | Path to the target repository (directory containing `.git`). Defaults to `.` |
+| `--path` | Path to the target repository, or any folder inside it: files are always written at the repository root. Defaults to `.` |
 | `-o`, `--output` | Print the resulting version (e.g. `v1.2.3`) to stdout |
 | `-h`, `--help` | Show detailed help for any command |
 | `--version` | Show the binary version. Release builds report the release tag; binaries installed with `go install ...@vx.y.z` report that module version; local source builds show `dev` |

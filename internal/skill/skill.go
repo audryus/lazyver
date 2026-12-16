@@ -6,6 +6,7 @@ package skill
 import (
 	"bytes"
 	_ "embed"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -53,29 +54,37 @@ func Render(kind string) ([]byte, error) {
 // Install writes the skill to every location in paths under repoPath. Files
 // carrying Marker are refreshed; files without it are left untouched. Unlike
 // a foreign git hook, a foreign skill is not an error: versioning works
-// without it.
+// without it. The locations are independent: when one fails, the others are
+// still written and all errors are returned together.
 func Install(repoPath, kind string) error {
 	content, err := Render(kind)
 	if err != nil {
 		return err
 	}
+	var errs []error
 	for _, rel := range paths {
-		path := filepath.Join(repoPath, rel)
-		current, err := os.ReadFile(path)
-		switch {
-		case err == nil && !bytes.Contains(current, []byte(Marker)):
-			continue
-		case err == nil && bytes.Equal(current, content):
-			continue
-		case err != nil && !os.IsNotExist(err):
-			return fmt.Errorf("read skill: %w", err)
-		}
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-			return fmt.Errorf("create skill dir: %w", err)
-		}
-		if err := os.WriteFile(path, content, 0o644); err != nil {
-			return fmt.Errorf("write skill: %w", err)
-		}
+		errs = append(errs, installFile(filepath.Join(repoPath, rel), content))
+	}
+	return errors.Join(errs...) // nil when every location succeeded
+}
+
+// installFile writes content to path unless the file there is already up to
+// date or belongs to the user.
+func installFile(path string, content []byte) error {
+	current, err := os.ReadFile(path)
+	switch {
+	case err == nil && !bytes.Contains(current, []byte(Marker)):
+		return nil
+	case err == nil && bytes.Equal(current, content):
+		return nil
+	case err != nil && !os.IsNotExist(err):
+		return fmt.Errorf("read skill: %w", err)
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return fmt.Errorf("create skill dir: %w", err)
+	}
+	if err := os.WriteFile(path, content, 0o644); err != nil {
+		return fmt.Errorf("write skill: %w", err)
 	}
 	return nil
 }
