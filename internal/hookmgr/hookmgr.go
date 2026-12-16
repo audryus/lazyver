@@ -11,8 +11,10 @@ package hookmgr
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -56,28 +58,42 @@ exec "%s" %s "$@"
 // the marker is treated as foreign: it is left untouched and an error is
 // returned, so lazyver never clobbers a user's own hook silently. Removing
 // or integrating the foreign hook is up to the repository owner.
-func Install(repoPath, binaryPath string) error {
+//
+// It returns the changes made; with dryRun they are only described.
+func Install(repoPath, binaryPath string, dryRun bool) ([]string, error) {
+	var changes []string
 	hooksDir := filepath.Join(repoPath, ".git", "hooks")
-	if err := os.MkdirAll(hooksDir, 0o755); err != nil {
-		return fmt.Errorf("create hooks dir: %w", err)
+	if !dryRun {
+		if err := os.MkdirAll(hooksDir, 0o755); err != nil {
+			return nil, fmt.Errorf("create hooks dir: %w", err)
+		}
 	}
-	for name, subcommand := range hooks {
+	for _, name := range slices.Sorted(maps.Keys(hooks)) {
 		hookPath := filepath.Join(hooksDir, name)
 		data, err := os.ReadFile(hookPath)
 		switch {
 		case err == nil && !strings.Contains(string(data), Marker):
-			return fmt.Errorf(
+			return nil, fmt.Errorf(
 				"refusing to overwrite %s hook %q: it was not installed by lazyver; remove it or integrate lazyver into it manually",
 				name, hookPath)
 		case err != nil && !os.IsNotExist(err):
-			return fmt.Errorf("read %s hook: %w", name, err)
+			return nil, fmt.Errorf("read %s hook: %w", name, err)
 		}
-		script := fmt.Sprintf(hookTemplate, Marker, binaryPath, subcommand)
+		script := fmt.Sprintf(hookTemplate, Marker, binaryPath, hooks[name])
+		switch {
+		case err != nil:
+			changes = append(changes, "create .git/hooks/"+name)
+		case string(data) != script:
+			changes = append(changes, "update .git/hooks/"+name)
+		}
+		if dryRun {
+			continue
+		}
 		if err := os.WriteFile(hookPath, []byte(script), 0o755); err != nil {
-			return fmt.Errorf("write %s hook: %w", name, err)
+			return nil, fmt.Errorf("write %s hook: %w", name, err)
 		}
 	}
-	return nil
+	return changes, nil
 }
 
 // IsInstalled reports whether all lazyver-managed hooks exist in the

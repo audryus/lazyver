@@ -6,10 +6,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/audryus/lazyver/internal/skill"
 	"github.com/audryus/lazyver/internal/statefile"
+	"github.com/spf13/cobra"
 )
 
 // git runs a git command in dir, failing the test on error.
@@ -53,7 +56,11 @@ func execute(t *testing.T, args ...string) (string, error) {
 	rootCmd.SetArgs(args)
 	t.Cleanup(func() {
 		rootCmd.SetArgs(nil)
-		pathFlag, printFlag = "./", false
+		pathFlag, printFlag, dryRunFlag, skillsFlag = "./", false, false, nil
+		// Cobra keeps flag state between runs of the same command.
+		for _, c := range []*cobra.Command{semverCmd, lazyCmd} {
+			c.Flags().Lookup("skills").Changed = false
+		}
 	})
 	runErr := rootCmd.Execute()
 	os.Stdout = stdout
@@ -134,5 +141,36 @@ func TestBareCommandShowsHelp(t *testing.T) {
 	out, err := execute(t)
 	if err != nil || !strings.Contains(out, "lazyver semver") || !strings.Contains(out, "lazyver lazy") {
 		t.Errorf("help is incomplete (err = %v):\n%s", err, out)
+	}
+}
+
+// TestSkillsFlag checks the choice is applied, and that a typo is
+// refused before anything is written.
+func TestSkillsFlag(t *testing.T) {
+	repo := newRepo(t)
+	if _, err := execute(t, "semver", "--path", repo, "--skills", "cursor"); err == nil {
+		t.Error("an unknown skill was accepted")
+	}
+	if state, err := statefile.Load(repo); err != nil || state != nil {
+		t.Errorf("state = %+v, err = %v, want no version file", state, err)
+	}
+	skillsFlag = nil
+	if _, err := execute(t, "semver", "--path", repo, "--skills", "agents"); err != nil {
+		t.Fatal(err)
+	}
+	if got := skill.Installed(repo); !slices.Equal(got, []string{"agents"}) {
+		t.Errorf("installed = %v, want only agents", got)
+	}
+}
+
+// TestDryRunFlag keeps stdout for the version and writes no file.
+func TestDryRunFlag(t *testing.T) {
+	repo := newRepo(t)
+	out, err := execute(t, "semver", "--path", repo, "--dry-run", "-o")
+	if err != nil || out != "v0.1.0\n" {
+		t.Errorf("output = %q, err = %v, want only the version", out, err)
+	}
+	if state, err := statefile.Load(repo); err != nil || state != nil {
+		t.Errorf("state = %+v, err = %v, want no version file", state, err)
 	}
 }
